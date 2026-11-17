@@ -1,16 +1,4 @@
 diff a/pc/peer_connection_integrationtest.cc b/pc/peer_connection_integrationtest.cc	(rejected hunks)
-@@ -87,10 +88,11 @@
- #include "rtc_base/ssl_identity.h"
- #include "rtc_base/ssl_stream_adapter.h"
- #include "rtc_base/string_encode.h"
- #include "rtc_base/task_queue_for_test.h"
- #include "rtc_base/test_certificate_verifier.h"
-+#include "rtc_base/thread.h"
- #include "rtc_base/virtual_socket_server.h"
- #include "system_wrappers/include/metrics.h"
- #include "test/gmock.h"
- #include "test/gtest.h"
- #include "test/wait_until.h"
 @@ -5119,8 +5122,232 @@ TEST_P(PeerConnectionIntegrationTest, PerPeerConnectionHeaderExtensions) {
                      ->rtp_header_extensions(),
                  Not(Contains(Field(&RtpExtension::uri, uri))));
