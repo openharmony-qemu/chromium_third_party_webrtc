@@ -1,23 +1,4 @@
 diff a/modules/audio_coding/acm2/acm_resampler.cc b/modules/audio_coding/acm2/acm_resampler.cc	(rejected hunks)
-@@ -9,15 +9,18 @@
-  */
- 
- #include "modules/audio_coding/acm2/acm_resampler.h"
- 
- #include <array>
-+#include <cstddef>
- #include <cstdint>
- 
- #include "api/audio/audio_frame.h"
- #include "api/audio/audio_view.h"
- #include "rtc_base/checks.h"
-+#include "audio/utility/audio_frame_operations.h"
-+#include "rtc_base/logging.h"
- 
- namespace webrtc {
- namespace acm2 {
- 
- ResamplerHelper::ResamplerHelper() {
 @@ -35,10 +38,22 @@ bool ResamplerHelper::MaybeResample(int desired_sample_rate_hz,
    // Remove the first check.
    const bool need_resampling =
