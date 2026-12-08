@@ -19,6 +19,10 @@ enum : int { kMaxSpatialLayers = 5 };
 enum : int { kMaxTemporalStreams = 4 };
 enum : int { kMaxPreferredPixelFormats = 5 };
 
+// The codec-independent maximum of either the width or the height of a video
+// frame, in pixels.
+constexpr int kMaxFrameSidePixels = 32768;
+
 }  // namespace webrtc
 
 #endif  // API_VIDEO_VIDEO_CODEC_CONSTANTS_H_

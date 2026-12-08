@@ -10,6 +10,13 @@
 
 #include "video/corruption_detection/video_frame_sampler.h"
 
+// NOTE(arkweb-security, DTS2026111809505): upstream CL 509480 also patched
+// a kNative test fixture in this file to make width()/height() nullptr-safe
+// when ToI420() fails. That fixture does not exist in this older baseline
+// test, so the upstream test change is not applicable; the equivalent
+// production fix (null checks in VideoFrameSampler::Create) is ported in
+// video_frame_sampler.cc.
+
 #include <cstdint>
 #include <cstring>
 #include <memory>

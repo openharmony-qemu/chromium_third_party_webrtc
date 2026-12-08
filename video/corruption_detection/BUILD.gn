@@ -146,6 +146,7 @@ if (rtc_include_tests) {
       ":halton_frame_sampler",
       ":video_frame_sampler",
       "../../api:array_view",
+      "../../api:make_ref_counted",
       "../../api:scoped_refptr",
       "../../api/video:video_frame",
       "../../test:test_support",
