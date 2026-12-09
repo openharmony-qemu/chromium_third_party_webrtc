@@ -451,6 +451,11 @@ void DataChannelController::AllocateSctpSids(SSLRole role) {
   const bool ready_to_send =
       data_channel_transport_ && data_channel_transport_->IsReadyToSend();
 
+  // Hold references to the channels that need OnTransportReady, to protect
+  // against the channel being closed and deleted during the notification:
+  // OnTransportReady can synchronously fail (e.g. if sending the DCEP OPEN
+  // message fails), which may cause the channel to close and be deleted.
+  std::vector<scoped_refptr<SctpDataChannel>> channels_to_start;
   std::vector<std::pair<SctpDataChannel*, StreamId>> channels_to_update;
   std::vector<scoped_refptr<SctpDataChannel>> channels_to_close;
   for (auto it = sctp_data_channels_n_.begin();
@@ -460,10 +465,7 @@ void DataChannelController::AllocateSctpSids(SSLRole role) {
       if (sid.has_value()) {
         (*it)->SetSctpSid_n(*sid);
         AddSctpDataStream(*sid, (*it)->priority());
-        if (ready_to_send) {
-          RTC_LOG(LS_INFO) << "AllocateSctpSids: Id assigned, ready to send.";
-          (*it)->OnTransportReady();
-        }
+        channels_to_start.push_back(*it);
         channels_to_update.push_back(std::make_pair((*it).get(), *sid));
       } else {
         channels_to_close.push_back(std::move(*it));
@@ -472,6 +474,15 @@ void DataChannelController::AllocateSctpSids(SSLRole role) {
       }
     }
     ++it;
+  }
+
+  // Since OnTransportReady can cause sending, and sending may fail and cause
+  // channel to close, do this outside the loop.
+  if (ready_to_send) {
+    for (auto& channel : channels_to_start) {
+      RTC_LOG(LS_INFO) << "AllocateSctpSids: Id assigned, ready to send.";
+      channel->OnTransportReady();
+    }
   }
 
   // Since closing modifies the list of channels, we have to do the actual
