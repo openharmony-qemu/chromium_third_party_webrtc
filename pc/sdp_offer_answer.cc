@@ -2334,7 +2334,8 @@ void SdpOfferAnswerHandler::ApplyRemoteDescriptionUpdateTransceiverState(
       // direction.
       transceiver->set_current_direction(local_direction);
       // 2.2.8.1.11.[3-6]: Set the transport internal slots.
-      if (transceiver->mid()) {
+      // A stopped transceiver has no channel and therefore no transport.
+      if (transceiver->mid() && !transceiver->stopped()) {
         auto dtls_transport = LookupDtlsTransportByMid(
             context_->network_thread(), transport_controller_s(),
             *transceiver->mid());
@@ -4102,7 +4103,10 @@ SdpOfferAnswerHandler::AssociateTransceiver(
     // mapping between transceivers and m= section indices established when
     // creating the offer.
     if (!transceiver) {
-      transceiver = transceivers()->FindByMLineIndex(mline_index);
+      // Only consider transceivers that are not yet associated. The channel of
+      // an associated transceiver stays bound to the MID it was created for
+      // (and to the transport of that MID), so the MID must not change.
+      transceiver = transceivers()->FindUnassociatedByMLineIndex(mline_index);
     }
     if (!transceiver) {
       // This may happen normally when media sections are rejected.
@@ -4211,7 +4215,8 @@ RTCError SdpOfferAnswerHandler::UpdateTransceiverChannel(
   RTC_DCHECK(IsUnifiedPlan());
   RTC_DCHECK(transceiver);
   ChannelInterface* channel = transceiver->internal()->channel();
-  if (content.rejected) {
+  // A stopped transceiver must not have a channel.
+  if (content.rejected || transceiver->internal()->stopped()) {
     if (channel) {
       transceiver->internal()->ClearChannel();
     }
@@ -5324,6 +5329,10 @@ void SdpOfferAnswerHandler::RemoveStoppedTransceivers() {
       // See https://github.com/w3c/webrtc-pc/issues/2576
       RTC_LOG(LS_INFO)
           << "Dropping stopped transceiver that was never associated";
+    }
+    // Make sure the channel is cleared before the transceiver is removed.
+    if (transceiver->internal()->channel()) {
+      transceiver->internal()->ClearChannel();
     }
     transceivers()->Remove(transceiver);
   }
