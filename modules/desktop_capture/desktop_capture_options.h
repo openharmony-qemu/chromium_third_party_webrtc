@@ -33,6 +33,7 @@
 #endif
 
 #include "modules/desktop_capture/full_screen_window_detector.h"
+#include "arkweb/build/features/features.h"
 #include "system_wrappers/include/clock.h"
 
 namespace webrtc {
