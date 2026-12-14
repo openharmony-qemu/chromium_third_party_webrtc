@@ -160,6 +160,12 @@ class TransformedFrameCallback : public RefCountInterface {
   // implementations.
   virtual void StartShortCircuiting() {}
 
+  // Request for transformed frames to go through the frame transformer
+  // again, i.e. undoing StartShortCircuiting.
+  // TODO(crbug.com/1502781): Make pure virtual once all mocks have
+  // implementations.
+  virtual void StopShortCircuiting() {}
+
  protected:
   ~TransformedFrameCallback() override = default;
 };
