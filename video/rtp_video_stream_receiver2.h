@@ -188,8 +188,8 @@ class RtpVideoStreamReceiver2 : public LossNotificationSender,
   void SetFrameDecryptor(
       scoped_refptr<FrameDecryptorInterface> frame_decryptor);
 
-  // Sets a frame transformer after a stream has started, if no transformer
-  // has previously been set. Does not reset the decoder state.
+  // Sets or clears the frame transformer after a stream has started. Does not
+  // reset the decoder state.
   void SetDepacketizerToDecoderFrameTransformer(
       scoped_refptr<FrameTransformerInterface> frame_transformer);
 
