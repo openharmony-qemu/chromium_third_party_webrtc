@@ -448,12 +448,15 @@ rtc_library("ice_transport_internal") {
     "../api/units:time_delta",
     "../rtc_base:callback_list",
     "../rtc_base:checks",
+    "../rtc_base:ip_address",
     "../rtc_base:net_helper",
     "../rtc_base:network_constants",
+    "../rtc_base:socket_address",
     "../rtc_base:timeutils",
     "../rtc_base/network:received_packet",
     "../rtc_base/system:rtc_export",
     "//third_party/abseil-cpp/absl/functional:any_invocable",
+    "//third_party/abseil-cpp/absl/strings",
     "//third_party/abseil-cpp/absl/strings:string_view",
   ]
 }

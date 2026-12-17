@@ -448,6 +448,25 @@ bool JsepTransportController::RemoveRemoteCandidate(const IceCandidate* c) {
   });
 }
 
+void JsepTransportController::RestrictRemoteCandidateAddresses() {
+  RTC_DCHECK_RUN_ON(signaling_thread_);
+  network_thread_->BlockingCall([&] {
+    RTC_DCHECK_RUN_ON(network_thread_);
+    RestrictRemoteCandidateAddresses_n();
+  });
+}
+
+void JsepTransportController::RestrictRemoteCandidateAddresses_n() {
+  RTC_DCHECK_RUN_ON(network_thread_);
+  if (restrict_remote_candidate_addresses_) {
+    return;
+  }
+  restrict_remote_candidate_addresses_ = true;
+  for (DtlsTransportInternal* dtls : GetDtlsTransports()) {
+    dtls->ice_transport()->RestrictRemoteCandidateAddresses();
+  }
+}
+
 bool JsepTransportController::RemoveRemoteCandidate_n(const IceCandidate* c) {
   RTC_DCHECK_RUN_ON(network_thread_);
   std::string mid = c->sdp_mid();
@@ -502,6 +521,7 @@ RTCError JsepTransportController::RollbackTransports_n() {
 scoped_refptr<IceTransportInterface>
 JsepTransportController::CreateIceTransport(const std::string& transport_name,
                                             bool rtcp) {
+  RTC_DCHECK_RUN_ON(network_thread_);
   int component =
       rtcp ? ICE_CANDIDATE_COMPONENT_RTCP : ICE_CANDIDATE_COMPONENT_RTP;
 
@@ -556,6 +576,9 @@ JsepTransportController::CreateIceTransport(const std::string& transport_name,
 
   internal->SetIceRole(ice_role_);
   internal->SetIceConfig(ice_config_);
+  if (restrict_remote_candidate_addresses_) {
+    internal->RestrictRemoteCandidateAddresses();
+  }
 
   return transport;
 }

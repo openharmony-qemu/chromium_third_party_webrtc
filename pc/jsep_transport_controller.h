@@ -236,6 +236,14 @@ class JsepTransportController final : public PayloadTypeSuggester {
   // Must be called on the signaling thread.
   bool RemoveRemoteCandidate(const IceCandidate* candidate);
 
+  // Enables restricted remote candidate address enforcement across all
+  // existing and future ICE transports, purging any previously added
+  // restricted remote candidates and connections. Doesn't block: applied on
+  // the network thread before any subsequent blocking calls.
+  //
+  // Must be called on the signaling thread.
+  void RestrictRemoteCandidateAddresses();
+
   /**********************
    * DTLS-related methods
    *********************/
@@ -295,6 +303,10 @@ class JsepTransportController final : public PayloadTypeSuggester {
   // Always called via a blocking call from the signaling thread.
   bool RemoveRemoteCandidate_n(const IceCandidate* candidate)
       RTC_RUN_ON(network_thread_);
+
+  // Called from RestrictRemoteCandidateAddresses(), via a blocking call from
+  // the signaling thread.
+  void RestrictRemoteCandidateAddresses_n() RTC_RUN_ON(network_thread_);
 
   // Always called via a blocking call from the signaling thread.
   RTCError RollbackTransports_n() RTC_RUN_ON(network_thread_);
@@ -389,10 +401,10 @@ class JsepTransportController final : public PayloadTypeSuggester {
 
   std::unique_ptr<DtlsTransportInternal> CreateDtlsTransport(
       const ContentInfo& content_info,
-      bool rtcp);
+      bool rtcp) RTC_RUN_ON(network_thread_);
   scoped_refptr<IceTransportInterface> CreateIceTransport(
       const std::string& transport_name,
-      bool rtcp);
+      bool rtcp) RTC_RUN_ON(network_thread_);
   std::unique_ptr<RtpTransport> CreateUnencryptedRtpTransport(
       const std::string& transport_name,
       std::unique_ptr<PacketTransportInternal> rtp_packet_transport,
@@ -473,6 +485,9 @@ class JsepTransportController final : public PayloadTypeSuggester {
   IceGatheringState ice_gathering_state_ = kIceGatheringNew;
 
   const Config config_;
+
+  bool restrict_remote_candidate_addresses_ RTC_GUARDED_BY(network_thread_) =
+      false;
 
   IceConfig ice_config_;
   IceRole ice_role_ = ICEROLE_CONTROLLING;
