@@ -20,6 +20,7 @@
 #include "api/scoped_refptr.h"
 #include "api/video/color_space.h"
 #include "api/video/encoded_image.h"
+#include "api/video/video_codec_constants.h"
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_buffer.h"
 #include "api/video_codecs/video_decoder.h"
@@ -185,6 +186,12 @@ int32_t Dav1dDecoder::Decode(const EncodedImage& encoded_image,
 
   int width = dav1d_picture.p.w;
   int height = dav1d_picture.p.h;
+  if (width > kMaxFrameSidePixels || height > kMaxFrameSidePixels) {
+    RTC_LOG(LS_ERROR) << "Dav1dDecoder::Decode frame dimensions " << width
+                      << "x" << height << " exceed maximum side length "
+                      << kMaxFrameSidePixels;
+    return WEBRTC_VIDEO_CODEC_ERROR;
+  }
 
   if (crop_to_render_resolution_ && dav1d_picture.frame_hdr) {
     // Interpret render_width/height as resolution decoded frame should be

@@ -122,6 +122,11 @@ if (rtc_include_tests && !build_with_chromium) {
     }
   }
 
+  # NOTE(arkweb-security, DTS2026111809505): upstream CL 509461 added
+  # ":common_video" to the deps of a standalone rtc_cc_test("video_frame_unittest")
+  # target. This baseline builds video_frame_unittest.cc inside
+  # common_video_unittests, whose deps already include ":common_video", so no
+  # change is needed.
   rtc_test("common_video_unittests") {
     testonly = true
 
