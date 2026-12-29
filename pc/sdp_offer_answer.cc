@@ -29,7 +29,6 @@
 #include "absl/memory/memory.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "api/array_view.h"
 #include "api/candidate.h"
@@ -942,20 +941,6 @@ bool ContentHasHeaderExtension(const ContentInfo& content_info,
   return false;
 }
 
-// Matches the given host with the wildcard host. A wildcard `*` matches the
-// current character and anything that comes after it. For instance, 127.0.*
-// matches any string that starts with `127.0.`. For IPv6 addresses, the
-// wildcard host should also start with `[` and end with `]` or a wildcard.
-bool WildcardHostPrefixMatch(absl::string_view host,
-                             absl::string_view wildcard_host) {
-  for (size_t i = 0; i < std::min(host.size(), wildcard_host.size()); ++i) {
-    if (host[i] == wildcard_host[i]) {
-      continue;
-    }
-    return wildcard_host[i] == '*';
-  }
-  return host.size() == wildcard_host.size();
-}
 
 }  // namespace
 
@@ -2522,9 +2507,17 @@ void SdpOfferAnswerHandler::DoSetLocalDescription(
       DetermineSdpMungingType(desc.get(), last_created_desc);
 
   if (!disable_sdp_munging_checks_) {
+    // `last_created_offer_` and `last_created_answer_` are cleared after a
+    // successful SetLocalDescription. Fall back to `local_description()` so
+    // consecutive SetLocalDescription calls without an intervening
+    // CreateOffer/CreateAnswer still detect ICE ufrag/pwd munging (and fail
+    // safe if no local description has been applied yet).
+    const SessionDescriptionInterface* ufrag_reference_desc =
+        last_created_desc ? last_created_desc : local_description();
     bool reject_error = false;
-    if (HasUfragSdpMunging(desc.get(), last_created_desc)) {
-      has_sdp_munged_ufrag_ = true;
+    bool has_ufrag_munging = false;
+    if (HasUfragSdpMunging(desc.get(), ufrag_reference_desc)) {
+      has_ufrag_munging = true;
       if (pc_->trials().IsEnabled("WebRTC-NoSdpMangleUfrag")) {
         RTC_LOG(LS_ERROR) << "Rejecting SDP because of ufrag modification";
         reject_error = true;
@@ -2547,6 +2540,12 @@ void SdpOfferAnswerHandler::DoSetLocalDescription(
           "WebRTC.PeerConnection.SdpMunging.SdpOutcome.Rejected",
           sdp_munging_type, SdpMungingType::kMaxValue);
       return;
+    }
+    if (has_ufrag_munging) {
+      // ice-ufrag munging may still trigger rejection for other reasons
+      // guarded by this variable.
+      has_sdp_munged_ufrag_ = true;
+      transport_controller_s()->RestrictRemoteCandidateAddresses();
     }
     if (sdp_munging_type != kNoModification) {
       RTC_HISTOGRAM_ENUMERATION_SPARSE(
@@ -5475,40 +5474,24 @@ bool SdpOfferAnswerHandler::ReadyToUseRemoteCandidate(
   }
 
   if (has_sdp_munged_ufrag_) {
-    // The format is
-    // restricted_addresses:<host-with-wildcard>:<port>|<other-host>:<other-port>
-    // The host can contain wildcards that match anything that comes after it.
-    // The port should either be a wildcard or a specific port.
-    const std::string restricted_addresses =
-        pc_->trials().Lookup("WebRTC-NoSdpMangleUfragRestrictedAddresses");
-    const std::string port = candidate->candidate().address().PortAsString();
-    const std::string host = candidate->candidate().address().HostAsURIString();
-    const std::vector<absl::string_view> restricted_address_list =
-        absl::StrSplit(restricted_addresses, '|');
-    bool allowed = true;
-    for (const absl::string_view restricted_address : restricted_address_list) {
-      const std::pair<absl::string_view, absl::string_view> address =
-          absl::StrSplit(restricted_address, ':');
-      if ((address.second == port || address.second == "*") &&
-          WildcardHostPrefixMatch(host, address.first)) {
-        RTC_LOG(LS_ERROR) << "ReadyToUseRemoteCandidate: Candidate not valid "
-                             "because of SDP munging.";
-        *valid = false;
-        // There might be other types of SDP munging, but here we're only
-        // interested in IceUfrag and IcePwd.
-        SdpMungingType sdp_munging_type =
-            last_sdp_munging_type_ == SdpMungingType::kIcePwd
-                ? SdpMungingType::kIcePwd
-                : SdpMungingType::kIceUfrag;
-        RTC_HISTOGRAM_ENUMERATION_SPARSE(
-            "WebRTC.PeerConnection.RestrictedCandidates.SdpMungingType",
-            sdp_munging_type, SdpMungingType::kMaxValue);
-        RTC_HISTOGRAM_ENUMERATION_SPARSE(
-            "WebRTC.PeerConnection.RestrictedCandidates.Port",
-            candidate->candidate().address().port(), 65536);
-        allowed = false;
-        break;
-      }
+    const bool allowed = !IsRestrictedRemoteCandidateAddress(
+        candidate->candidate().address(), pc_->trials());
+    if (!allowed) {
+      RTC_LOG(LS_ERROR) << "ReadyToUseRemoteCandidate: Candidate not valid "
+                           "because of SDP munging.";
+      *valid = false;
+      // There might be other types of SDP munging, but here we're only
+      // interested in IceUfrag and IcePwd.
+      SdpMungingType sdp_munging_type =
+          last_sdp_munging_type_ == SdpMungingType::kIcePwd
+              ? SdpMungingType::kIcePwd
+              : SdpMungingType::kIceUfrag;
+      RTC_HISTOGRAM_ENUMERATION_SPARSE(
+          "WebRTC.PeerConnection.RestrictedCandidates.SdpMungingType",
+          sdp_munging_type, SdpMungingType::kMaxValue);
+      RTC_HISTOGRAM_ENUMERATION_SPARSE(
+          "WebRTC.PeerConnection.RestrictedCandidates.Port",
+          candidate->candidate().address().port(), 65536);
     }
     RTC_HISTOGRAM_BOOLEAN(
         "WebRTC.PeerConnection.RestrictedCandidates.MungeAllowed", allowed);

@@ -7265,5 +7265,183 @@ TEST_F(P2PTransportChannelRegatheringTest,
       {.timeout = TimeDelta::Seconds(8), .clock = &clock}));
 }
 
+TEST_F(P2PTransportChannelPingTest,
+       RestrictRemoteCandidateAddressesPurgesExistingAndBlocksNew) {
+  ScopedFakeClock clock;
+  const Environment env = CreateEnvironment();
+  FakePortAllocator pa(env, ss());
+  P2PTransportChannel ch(env, "restrict_test", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+
+  Connection* conn_restricted = CreateConnectionWithCandidate(
+      &ch, &clock, "127.0.0.1", 12580, /*priority=*/200, /*writable=*/true);
+  ASSERT_THAT(conn_restricted, NotNull());
+  Connection* conn_allowed = CreateConnectionWithCandidate(
+      &ch, &clock, "127.0.0.2", 12580, /*priority=*/100, /*writable=*/false);
+  ASSERT_THAT(conn_allowed, NotNull());
+  ASSERT_THAT(
+      WaitUntil([&] { return ch.selected_connection(); }, Eq(conn_restricted),
+                {.timeout = kMediumTimeout, .clock = &clock}),
+      IsRtcOk());
+
+  ch.RestrictRemoteCandidateAddresses();
+
+  EXPECT_NE(ch.selected_connection(), conn_restricted);
+  EXPECT_THAT(ch.remote_candidates(), SizeIs(1));
+  EXPECT_EQ(ch.remote_candidates()[0].address().ToString(), "127.0.0.2:12580");
+  ASSERT_THAT(ch.connections(), SizeIs(1));
+  EXPECT_EQ(ch.connections()[0]->remote_candidate().address().ToString(),
+            "127.0.0.2:12580");
+
+  // Trigger an ICE restart so new local ports are gathered and paired with
+  // remembered remote candidates. Only the allowed address should be paired.
+  ch.SetIceParameters(kIceParams[2]);
+  ch.MaybeStartGathering();
+  ASSERT_TRUE(WaitUntil([&] {
+    for (const Connection* conn : ch.connections()) {
+      if (conn->local_candidate().username() == kIceParams[2].ufrag &&
+          conn->remote_candidate().address().ToString() == "127.0.0.2:12580") {
+        return true;
+      }
+    }
+    return false;
+  }, {.timeout = kMediumTimeout, .clock = &clock}));
+  for (const Connection* conn : ch.connections()) {
+    EXPECT_NE(conn->remote_candidate().address().ToString(), "127.0.0.1:12580");
+  }
+
+  // Subsequent additions of restricted candidates should also be dropped.
+  ch.AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "127.0.0.1", 12581, 100));
+  EXPECT_THAT(ch.remote_candidates(), SizeIs(1));
+  for (const Connection* conn : ch.connections()) {
+    EXPECT_NE(conn->remote_candidate().address().ToString(), "127.0.0.1:12581");
+  }
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       RestrictRemoteCandidateAddressesUsesFieldTrial) {
+  const Environment env = CreateEnvironment(CreateTestFieldTrialsPtr(
+      "WebRTC-NoSdpMangleUfragRestrictedAddresses/10.0.0.*:9999/"));
+  ScopedFakeClock clock;
+  FakePortAllocator pa(env, ss());
+  P2PTransportChannel ch(env, "restrict_trial", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+
+  ASSERT_THAT(
+      CreateConnectionWithCandidate(&ch, &clock, "10.0.0.5", 9999, 100, false),
+      NotNull());
+  ASSERT_THAT(
+      CreateConnectionWithCandidate(&ch, &clock, "127.0.0.1", 12580, 100,
+                                    false),
+      NotNull());
+
+  ch.RestrictRemoteCandidateAddresses();
+
+  ASSERT_THAT(ch.remote_candidates(), SizeIs(1));
+  EXPECT_EQ(ch.remote_candidates()[0].address().ToString(), "127.0.0.1:12580");
+  ASSERT_THAT(ch.connections(), SizeIs(1));
+  EXPECT_EQ(ch.connections()[0]->remote_candidate().address().ToString(),
+            "127.0.0.1:12580");
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       RestrictRemoteCandidateAddressesPurgesResolvedHostnameCandidate) {
+  const Environment env = CreateEnvironment();
+  FakePortAllocator pa(env, ss());
+  ResolverFactoryFixture resolver_fixture;
+  // Mirror AsyncDnsResolverResult::GetResolvedAddress(), which populates the
+  // resolved IP via SetResolvedIP() while retaining the original hostname.
+  SocketAddress resolved_addr("restricted.local", 12580);
+  IPAddress resolved_ip;
+  ASSERT_TRUE(IPFromString("127.0.0.1", &resolved_ip));
+  resolved_addr.SetResolvedIP(resolved_ip);
+  ASSERT_EQ(resolved_addr.HostAsURIString(), "restricted.local");
+  resolver_fixture.SetAddressToReturn(resolved_addr);
+
+  IceTransportInit init(env);
+  init.set_port_allocator(&pa);
+  init.set_async_dns_resolver_factory(&resolver_fixture);
+  auto ch =
+      P2PTransportChannel::Create("restrict_dns_purge", 1, std::move(init));
+  PrepareChannel(ch.get());
+  ch->MaybeStartGathering();
+
+  ch->AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "restricted.local", 12580,
+                         /*priority=*/200));
+  ASSERT_TRUE(WaitForConnectionTo(ch.get(), "127.0.0.1", 12580) != nullptr);
+  ch->AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "127.0.0.2", 12580, 100));
+  Connection* conn_allowed = WaitForConnectionTo(ch.get(), "127.0.0.2", 12580);
+  ASSERT_TRUE(conn_allowed != nullptr);
+  ASSERT_THAT(ch->remote_candidates(), SizeIs(2));
+  ASSERT_THAT(ch->connections(), SizeIs(2));
+
+  ch->RestrictRemoteCandidateAddresses();
+
+  ASSERT_THAT(ch->remote_candidates(), SizeIs(1));
+  EXPECT_EQ(ch->remote_candidates()[0].address().ToString(), "127.0.0.2:12580");
+  ASSERT_THAT(ch->connections(), SizeIs(1));
+  EXPECT_EQ(ch->connections()[0]->remote_candidate().address().ToString(),
+            "127.0.0.2:12580");
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       RestrictRemoteCandidateAddressesDropsDelayedResolvedHostnameCandidate) {
+  const Environment env = CreateEnvironment();
+  FakePortAllocator pa(env, ss());
+  ResolverFactoryFixture resolver_fixture;
+  SocketAddress resolved_addr("restricted.local", 12580);
+  IPAddress resolved_ip;
+  ASSERT_TRUE(IPFromString("127.0.0.1", &resolved_ip));
+  resolved_addr.SetResolvedIP(resolved_ip);
+  ASSERT_EQ(resolved_addr.HostAsURIString(), "restricted.local");
+  resolver_fixture.SetAddressToReturn(resolved_addr);
+  resolver_fixture.DelayResolution();
+
+  IceTransportInit init(env);
+  init.set_port_allocator(&pa);
+  init.set_async_dns_resolver_factory(&resolver_fixture);
+  auto ch =
+      P2PTransportChannel::Create("restrict_dns_delayed", 1, std::move(init));
+  PrepareChannel(ch.get());
+  ch->MaybeStartGathering();
+
+  ch->AddRemoteCandidate(CreateUdpCandidate(
+      IceCandidateType::kHost, "restricted.local", 12580, /*priority=*/100));
+  ch->RestrictRemoteCandidateAddresses();
+  resolver_fixture.FireDelayedResolution();
+
+  EXPECT_THAT(ch->remote_candidates(), ::testing::IsEmpty());
+  EXPECT_THAT(ch->connections(), ::testing::IsEmpty());
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       IsRestrictedRemoteCandidateAddressHandlesResolvedAndIpv4MappedIpv6) {
+  const Environment env = CreateEnvironment();
+  SocketAddress ipv4_mapped("::ffff:127.0.0.1", 12580);
+  EXPECT_TRUE(
+      IsRestrictedRemoteCandidateAddress(ipv4_mapped, env.field_trials()));
+
+  SocketAddress resolved_ipv4_mapped("mapped.local", 12580);
+  IPAddress mapped_ip;
+  ASSERT_TRUE(IPFromString("::ffff:127.0.0.1", &mapped_ip));
+  resolved_ipv4_mapped.SetResolvedIP(mapped_ip);
+  ASSERT_EQ(resolved_ipv4_mapped.HostAsURIString(), "mapped.local");
+  EXPECT_TRUE(IsRestrictedRemoteCandidateAddress(resolved_ipv4_mapped,
+                                                 env.field_trials()));
+
+  SocketAddress allowed_ipv4_mapped("::ffff:127.0.0.2", 12580);
+  EXPECT_FALSE(IsRestrictedRemoteCandidateAddress(allowed_ipv4_mapped,
+                                                  env.field_trials()));
+
+  SocketAddress unresolved_hostname("restricted.local", 12580);
+  EXPECT_FALSE(IsRestrictedRemoteCandidateAddress(unresolved_hostname,
+                                                  env.field_trials()));
+}
+
 }  // namespace
 }  // namespace webrtc
